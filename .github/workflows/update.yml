@@ -52,7 +52,8 @@ jobs:
             "$RUNNER_TEMP/canalplus.channels.xml"
           cd "$RUNNER_TEMP/epg"
           npm run grab --- --channels="$RUNNER_TEMP/canalplus.channels.xml" \
-            --output="$RUNNER_TEMP/canalplus.xml" --days=7 --maxConnections=5
+            --output="$RUNNER_TEMP/canalplus.xml" --days=7 \
+            --maxConnections=1 --delay=2000   # trop vite → refus 403
       - name: Guide programme-tv.net
         continue-on-error: true
         timeout-minutes: 20
@@ -62,7 +63,8 @@ jobs:
             "$RUNNER_TEMP/programme-tv.channels.xml"
           cd "$RUNNER_TEMP/epg"
           npm run grab --- --channels="$RUNNER_TEMP/programme-tv.channels.xml" \
-            --output="$RUNNER_TEMP/programme-tv.xml" --days=7 --maxConnections=5
+            --output="$RUNNER_TEMP/programme-tv.xml" --days=7 \
+            --maxConnections=1 --delay=1000   # trop vite → refus 503
       - run: >-
           dart run bin/build_tv_guide.dart --out public/tv_guide.json
           --guide "canalplus.com=$RUNNER_TEMP/canalplus.xml"
