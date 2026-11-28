@@ -64,9 +64,16 @@ class FixtureRef {
 /// « La chaîne L'Équipe » → « la chaine l equipe », « Canal+ Foot » →
 /// « canal foot »). Chaînes belges, suisses… volontairement exclues.
 final _sportChannel = RegExp(
-  r"bein|^canal( (foot|sport|live|premier|ligue))?|ligue 1|dazn|eurosport|"
-  r"\bl ?equipe\b|^m6$|^w9$|^tf1$|^tmc$|^france [2-4]\b|rmc sport|prime video|amazon",
+  // Canal+ : seulement les chaînes de sport (pas Canal J, Canal+ Kids,
+  // Canal 21…). France 2/3/4 : la chaîne nationale (pas les 25 France 3
+  // régionales, qui diffusent la même chose).
+  r"bein|^canal( (foot|sport( 360)?|live \d+|premier league|ligue 1))?$|"
+  r"ligue 1|dazn|eurosport|"
+  r"\bl ?equipe\b|^m6$|^w9$|^tf1$|^tmc$|^france [2-4]$|rmc sport|prime video|amazon",
 );
+
+/// Chaîne retenue pour chercher les matchs (voir [_sportChannel]).
+bool isSportChannel(String name) => _sportChannel.hasMatch(normalize(name));
 
 /// Noms ESPN (souvent anglais) → noms utilisés par les guides TV français.
 const _aliases = <String, List<String>>{
@@ -96,6 +103,10 @@ const _aliases = <String, List<String>>{
   'bayern munich': ['bayern'],
   'cologne': ['cologne'],
   'le havre ac': ['le havre'],
+  // Clubs africains : ESPN donne le nom officiel complet.
+  'maghreb as de fes': ['maghreb fes', 'mas fes'],
+  'esperance sportive de tunis': ['esperance tunis', 'esperance'],
+  'rsb berkane': ['berkane'],
 };
 
 /// Mots trop courants pour identifier une équipe.
@@ -134,7 +145,27 @@ const _stopWords = {
   'albion',
   'town',
   'and',
+  // Mots des noms officiels (surtout africains et portugais) que les
+  // guides TV omettent : « Club Sportif Sfaxien » → « CS Sfaxien ».
+  'sportive',
+  'sportif',
+  'sportiv',
+  'union',
+  'association',
+  'associacao',
 };
+
+/// Recherche de secours : mots distinctifs (5 lettres ou plus) du nom
+/// ESPN, dont un seul suffit (« Maghreb As De Fès » → maghreb).
+List<String> _weakWords(String team) => normalize(team)
+    .split(' ')
+    .where((w) => w.length >= 5 && !_stopWords.contains(w))
+    .toList();
+
+bool _wordHit(List<String> textWords, String w) {
+  final stem = w.length > 6 ? w.substring(0, 6) : w;
+  return textWords.any((t) => t.startsWith(stem));
+}
 
 String normalize(String s) {
   const accents = {
@@ -201,14 +232,11 @@ List<List<String>> _teamPhrases(String team) {
   ].where((w) => w.isNotEmpty).toList();
 }
 
-bool _mentions(List<String> textWords, List<List<String>> phrases) {
-  bool wordHit(String w) {
-    final stem = w.length > 6 ? w.substring(0, 6) : w;
-    return textWords.any((t) => t.startsWith(stem));
-  }
+bool _mentions(List<String> textWords, List<List<String>> phrases) =>
+    phrases.any((words) => words.every((w) => _wordHit(textWords, w)));
 
-  return phrases.any((words) => words.every(wordHit));
-}
+bool _weakMentions(List<String> textWords, List<String> weak) =>
+    weak.any((w) => _wordHit(textWords, w));
 
 /// Pour chaque match, les chaînes qui le diffusent en direct d'après le
 /// guide (chaîne dédiée d'abord, multiplex ensuite). Les matchs introuvables
@@ -218,21 +246,28 @@ Map<String, List<String>> matchFixturesToChannels(
   List<TvProgramme> programmes, {
   Duration before = const Duration(minutes: 50),
   Duration after = const Duration(minutes: 20),
-  int maxChannels = 3,
+  int maxChannels = 5,
 }) {
   final candidates = programmes
-      .where((p) => _sportChannel.hasMatch(normalize(p.channel)))
+      .where((p) => isSportChannel(p.channel))
       .toList();
   final phrases = {
     for (final f in fixtures)
-      f.id: (home: _teamPhrases(f.home), away: _teamPhrases(f.away)),
+      f.id: (
+        home: _teamPhrases(f.home),
+        away: _teamPhrases(f.away),
+        weakHome: _weakWords(f.home),
+        weakAway: _weakWords(f.away),
+      ),
   };
 
   // Pour chaque programme : les matchs qu'il mentionne (plusieurs = multiplex).
-  final hits = <TvProgramme, List<({FixtureRef fixture, bool inTitle})>>{};
+  final hits =
+      <TvProgramme, List<({FixtureRef fixture, bool inTitle, bool weak})>>{};
   for (final p in candidates) {
     final titleWords = normalize('${p.title} ${p.subTitle}').split(' ');
     final allWords = [...titleWords, ...normalize(p.description).split(' ')];
+    final weakHits = <FixtureRef>[];
     for (final f in fixtures) {
       final diff = p.startUtc.difference(f.kickoffUtc);
       if (diff < -before || diff > after) continue;
@@ -241,8 +276,18 @@ Map<String, List<String>> matchFixturesToChannels(
           _mentions(titleWords, ph.home) && _mentions(titleWords, ph.away);
       if (inTitle ||
           (_mentions(allWords, ph.home) && _mentions(allWords, ph.away))) {
-        hits.putIfAbsent(p, () => []).add((fixture: f, inTitle: inTitle));
+        hits
+            .putIfAbsent(p, () => [])
+            .add((fixture: f, inTitle: inTitle, weak: false));
+      } else if (_weakMentions(titleWords, ph.weakHome) &&
+          _weakMentions(titleWords, ph.weakAway)) {
+        weakHits.add(f);
       }
+    }
+    // Secours : seulement si le programme ne désigne qu'un seul match, et
+    // aucun par la recherche stricte (sinon c'est ambigu).
+    if (!hits.containsKey(p) && weakHits.length == 1) {
+      hits[p] = [(fixture: weakHits.single, inTitle: true, weak: true)];
     }
   }
 
@@ -250,7 +295,10 @@ Map<String, List<String>> matchFixturesToChannels(
   hits.forEach((p, list) {
     final multiplex = list.length > 1;
     for (final h in list) {
-      final score = (h.inTitle ? 2 : 1) - (multiplex ? 2 : 0);
+      // Stricte dans le titre 2, dans la description 1, secours 0 ;
+      // multiplex −2.
+      final score =
+          h.weak ? 0 : (h.inTitle ? 2 : 1) - (multiplex ? 2 : 0);
       final gap = p.startUtc.difference(h.fixture.kickoffUtc).inMinutes.abs();
       scored
           .putIfAbsent(h.fixture.id, () => [])

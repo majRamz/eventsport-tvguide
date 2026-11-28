@@ -126,4 +126,76 @@ void main() {
     );
     expect(result['e'], ['La chaîne l’Équipe']);
   });
+
+  test('noms ESPN officiels longs : Maghreb As De Fès ↔ « Maghreb Fez »', () {
+    final result = matchFixturesToChannels(
+      [
+        FixtureRef(
+            id: 'caf',
+            kickoffUtc: kickoff,
+            home: 'Pyramids FC',
+            away: 'Maghreb As De Fès'),
+        FixtureRef(
+            id: 'sfax',
+            kickoffUtc: kickoff,
+            home: 'Club Sportif Sfaxien',
+            away: 'AS Maniema Union'),
+      ],
+      [
+        prog('beIN SPORTS MAX 10', 'Football : Ligue des champions de la CAF',
+            'Pyramids / Maghreb Fez'),
+        prog('beIN SPORTS MAX 8', 'Football : Coupe de la CAF',
+            'CS Sfaxien / Maniema'),
+      ],
+    );
+    expect(result['caf'], ['beIN SPORTS MAX 10']);
+    expect(result['sfax'], ['beIN SPORTS MAX 8']);
+  });
+
+  test('recherche de secours ambiguë (2 matchs possibles) : ignorée', () {
+    final result = matchFixturesToChannels(
+      [
+        FixtureRef(
+            id: 'a',
+            kickoffUtc: kickoff,
+            home: 'Petro de Luanda',
+            away: 'Horoya Athletic'),
+        FixtureRef(
+            id: 'b',
+            kickoffUtc: kickoff,
+            home: 'Sagrada Luanda',
+            away: 'Horoya Conakry'),
+      ],
+      [prog('beIN SPORTS MAX 9', 'Football', 'Luanda / Horoya')],
+    );
+    expect(result, isEmpty);
+  });
+
+  test('chaînes de sport : Canal+ sport oui, Canal J et régionales non', () {
+    for (final c in [
+      'Canal+',
+      'Canal+ Foot',
+      'Canal+ Sport',
+      'Canal+ Sport 360',
+      'Canal+ Live 8',
+      'Canal+ Premier League',
+      'Ligue 1+ 2',
+      'beIN SPORTS MAX 10',
+      'France 2',
+      'La chaine l’Équipe',
+    ]) {
+      expect(isSportChannel(c), isTrue, reason: c);
+    }
+    for (final c in [
+      'CANAL J',
+      'Canal+ Kids',
+      'Canal+ Cinema',
+      'Canal 21',
+      'France 3 - Alpes',
+      'France 24',
+      'RMC Découverte',
+    ]) {
+      expect(isSportChannel(c), isFalse, reason: c);
+    }
+  });
 }

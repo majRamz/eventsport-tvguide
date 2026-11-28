@@ -3,10 +3,16 @@
 // xmltvfr.fr (téléchargé une seule fois). Lancé chaque nuit par GitHub
 // Actions (.github/workflows/update.yml) ; l'app ne lit que le résultat.
 //
+// Guides supplémentaires facultatifs, croisés avec le premier par vote
+// (voir lib/cross.dart) :
+//
 //   dart run bin/build_tv_guide.dart [--out public/tv_guide.json]
+//       [--guide canalplus.com=canalplus.xml]
+//       [--guide programme-tv.net=programme-tv.xml] [--debug marseille]
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:eventsport_tvguide/cross.dart';
 import 'package:eventsport_tvguide/fixtures.dart';
 import 'package:eventsport_tvguide/matcher.dart';
 import 'package:http/http.dart' as http;
@@ -43,20 +49,104 @@ Future<void> main(List<String> args) async {
       _parseProgrammes(xmlText, from: now.subtract(const Duration(days: 1)));
   stdout.writeln('    ${programmes.length} programmes de sport retenus');
 
+  // Guides supplémentaires (canalplus.com, programme-tv.net : produits par
+  // iptv-org/epg dans le workflow), facultatifs. Absent ou illisible →
+  // ignoré, le calcul continue avec les autres.
+  final guides = [
+    (name: 'xmltvfr.fr', programmes: programmes),
+  ];
+  for (var i = 0; i < args.length - 1; i++) {
+    if (args[i] != '--guide') continue;
+    final sep = args[i + 1].indexOf('=');
+    if (sep <= 0) continue;
+    final name = args[i + 1].substring(0, sep);
+    final file = File(args[i + 1].substring(sep + 1));
+    try {
+      final bytes = file.readAsBytesSync();
+      final gz = bytes.length > 1 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+      final progs = _parseProgrammes(
+          utf8.decode(gz ? gzip.decode(bytes) : bytes, allowMalformed: true),
+          from: now.subtract(const Duration(days: 1)));
+      stdout.writeln('    + $name : ${progs.length} programmes de sport');
+      guides.add((name: name, programmes: progs));
+    } catch (e) {
+      stdout.writeln('    ⚠ $name illisible ($e) : ignoré');
+    }
+  }
+
   stdout.writeln('3/3 Correspondances…');
-  final channels = matchFixturesToChannels(fixtures, programmes);
+  final results = [
+    for (final g in guides)
+      GuideResult(
+        g.name,
+        channels: matchFixturesToChannels(fixtures, g.programmes),
+        programmes: g.programmes,
+        authoritative:
+            g.name == 'canalplus.com' ? canalAuthority : (_) => false,
+      ),
+  ];
+  final channels = crossGuides(fixtures, results);
+  for (final r in results) {
+    stdout.writeln('    ${r.name.padRight(16)} ${r.channels.length} matchs trouvés');
+  }
+  stdout.writeln('    → après croisement : ${channels.length}/${fixtures.length} '
+      'matchs avec leur chaîne (les autres : table des droits)');
+  // Où restent les matchs sans chaîne : pour savoir où gagner en précision.
+  final missing = <String, int>{}, total = <String, int>{};
+  for (final f in fixtures) {
+    total[f.league] = (total[f.league] ?? 0) + 1;
+    if (!channels.containsKey(f.id)) {
+      missing[f.league] = (missing[f.league] ?? 0) + 1;
+    }
+  }
+  for (final league in total.keys) {
+    stdout.writeln('      ${league.padRight(18)} sans chaîne : '
+        '${missing[league] ?? 0}/${total[league]}');
+  }
+
+  // Jusqu'où chaque guide a des programmes : un match plus tard ne peut pas
+  // y être trouvé (ce n'est pas une erreur de recherche).
+  final ends = <String, DateTime>{};
+  for (final g in guides) {
+    if (g.programmes.isEmpty) continue;
+    ends[g.name] = g.programmes
+        .map((p) => p.startUtc)
+        .reduce((a, b) => a.isAfter(b) ? a : b);
+    stdout.writeln('    ${g.name} : programmes jusqu\'au '
+        '${_day(ends[g.name]!)} UTC');
+  }
+  final lastEnd = ends.values.fold<DateTime?>(
+      null, (a, b) => a == null || b.isAfter(a) ? b : a);
+  stdout.writeln('    Matchs sans chaîne (noms ESPN) :');
+  for (final f in fixtures..sort((a, b) => a.kickoffUtc.compareTo(b.kickoffUtc))) {
+    if (channels.containsKey(f.id)) continue;
+    final beyond = lastEnd != null && f.kickoffUtc.isAfter(lastEnd)
+        ? '  (après la fin des guides)'
+        : '';
+    stdout.writeln('      ${_day(f.kickoffUtc)}  ${f.league.padRight(16)} '
+        '${f.home} - ${f.away}$beyond');
+  }
 
   // Diagnostic : `--debug marseille` montre, pour chaque match de cette
-  // équipe, la chaîne trouvée et tous les programmes des chaînes de sport
-  // autour du coup d'envoi (titres tels que le guide les donne).
+  // équipe, la chaîne retenue, ce que chaque guide a trouvé, et tous les
+  // programmes des chaînes de sport autour du coup d'envoi.
   final debugIndex = args.indexOf('--debug');
   if (debugIndex >= 0 && debugIndex + 1 < args.length) {
-    _debugTeam(normalize(args[debugIndex + 1]), fixtures, programmes, channels);
+    _debugTeam(normalize(args[debugIndex + 1]), fixtures, results, channels);
   }
   final json = {
     'generatedAt': now.toIso8601String(),
-    'source': 'xmltvfr.fr',
-    'channels': channels,
+    'source': guides.map((g) => g.name).join(' + '),
+    // 3 chaînes au plus : la v1 de l'app (build 6) les affiche toutes dans
+    // l'agenda. La liste complète (jusqu'à 5, la plus probable en premier)
+    // est dans `channelsAll`, seulement pour les matchs qui en ont plus de 3.
+    'channels': {
+      for (final e in channels.entries) e.key: e.value.take(3).toList(),
+    },
+    'channelsAll': {
+      for (final e in channels.entries)
+        if (e.value.length > 3) e.key: e.value,
+    },
     // Détails des matchs diffusés : secours de l'app si ESPN ne répond plus.
     'matches': buildMatches(fixtures, channels),
   };
@@ -125,8 +215,12 @@ List<TvProgramme> _parseProgrammes(String xmlText, {required DateTime from}) {
   return programmes;
 }
 
+/// « 2026-11-28 16:15 » (UTC).
+String _day(DateTime d) =>
+    d.toUtc().toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+
 void _debugTeam(String team, List<FixtureRef> fixtures,
-    List<TvProgramme> programmes, Map<String, List<String>> channels) {
+    List<GuideResult> guides, Map<String, List<String>> channels) {
   final mine = fixtures.where((f) =>
       normalize(f.home).contains(team) || normalize(f.away).contains(team));
   if (mine.isEmpty) stdout.writeln('\n[debug] aucun match pour « $team »');
@@ -135,18 +229,26 @@ void _debugTeam(String team, List<FixtureRef> fixtures,
         'coup d\'envoi ${f.kickoffUtc.toIso8601String()} UTC');
     stdout.writeln('[debug] chaîne retenue : '
         '${channels[f.id] ?? 'introuvable → table des droits'}');
-    final around = programmes.where((p) {
-      final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
-      return diff >= -90 && diff <= 30;
-    }).toList()
-      ..sort((a, b) => a.channel.compareTo(b.channel));
-    for (final p in around) {
-      final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
-      final desc = p.description.length > 80
-          ? '${p.description.substring(0, 80)}…'
-          : p.description;
-      stdout.writeln('    ${p.channel.padRight(28)} ${diff >= 0 ? '+' : ''}'
-          '$diff min | ${p.title} | ${p.subTitle} | $desc');
+    for (final g in guides) {
+      stdout.writeln('[debug]   ${g.name.padRight(16)} a trouvé : '
+          '${g.channels[f.id] ?? '—'}');
+    }
+    for (final g in guides) {
+      // Seulement les chaînes où l'on cherche vraiment les matchs.
+      final around = g.programmes.where((p) {
+        final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
+        return diff >= -90 && diff <= 30 && isSportChannel(p.channel);
+      }).toList()
+        ..sort((a, b) => a.channel.compareTo(b.channel));
+      stdout.writeln('[debug] programmes ${g.name} autour du coup d\'envoi :');
+      for (final p in around) {
+        final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
+        final desc = p.description.length > 80
+            ? '${p.description.substring(0, 80)}…'
+            : p.description;
+        stdout.writeln('    ${p.channel.padRight(28)} ${diff >= 0 ? '+' : ''}'
+            '$diff min | ${p.title} | ${p.subTitle} | $desc');
+      }
     }
   }
 }

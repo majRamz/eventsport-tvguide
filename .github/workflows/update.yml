@@ -10,11 +10,9 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-  actions: write   # pour l'étape « garder la tâche active »
+# Droits donnés job par job (voir plus bas) : le job « build » lance du code
+# tiers (iptv-org/epg), il n'a donc pas les droits de publication.
+permissions: {}
 
 concurrency:
   group: pages
@@ -23,13 +21,52 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # pour l'étape « garder la tâche active »
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false   # pas de jeton laissé sur le disque
       - uses: dart-lang/setup-dart@v1
       - run: dart pub get
       - run: dart test
-      - run: dart run bin/build_tv_guide.dart --out public/tv_guide.json
+      # Guides TV supplémentaires (canalplus.com, programme-tv.net), récupérés
+      # par l'outil libre iptv-org/epg (Node.js, déjà installé sur la machine
+      # GitHub), seulement pour nos chaînes de sport, sur 7 jours. Chaque
+      # étape peut échouer sans bloquer : le calcul continue sans ce guide.
+      - name: Outil iptv-org/epg
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          git clone --depth 1 -b master https://github.com/iptv-org/epg.git "$RUNNER_TEMP/epg"
+          cd "$RUNNER_TEMP/epg"
+          npm install --no-audit --no-fund
+      - name: Guide canalplus.com
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          dart run bin/epg_channels.dart \
+            "$RUNNER_TEMP/epg/sites/canalplus.com/canalplus.com_fr.channels.xml" \
+            "$RUNNER_TEMP/canalplus.channels.xml"
+          cd "$RUNNER_TEMP/epg"
+          npm run grab --- --channels="$RUNNER_TEMP/canalplus.channels.xml" \
+            --output="$RUNNER_TEMP/canalplus.xml" --days=7 --maxConnections=5
+      - name: Guide programme-tv.net
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          dart run bin/epg_channels.dart \
+            "$RUNNER_TEMP/epg/sites/programme-tv.net/programme-tv.net.channels.xml" \
+            "$RUNNER_TEMP/programme-tv.channels.xml"
+          cd "$RUNNER_TEMP/epg"
+          npm run grab --- --channels="$RUNNER_TEMP/programme-tv.channels.xml" \
+            --output="$RUNNER_TEMP/programme-tv.xml" --days=7 --maxConnections=5
+      - run: >-
+          dart run bin/build_tv_guide.dart --out public/tv_guide.json
+          --guide "canalplus.com=$RUNNER_TEMP/canalplus.xml"
+          --guide "programme-tv.net=$RUNNER_TEMP/programme-tv.xml"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public
@@ -45,6 +82,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
