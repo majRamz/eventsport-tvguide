@@ -45,6 +45,14 @@ Future<void> main(List<String> args) async {
 
   stdout.writeln('3/3 Correspondances…');
   final channels = matchFixturesToChannels(fixtures, programmes);
+
+  // Diagnostic : `--debug marseille` montre, pour chaque match de cette
+  // équipe, la chaîne trouvée et tous les programmes des chaînes de sport
+  // autour du coup d'envoi (titres tels que le guide les donne).
+  final debugIndex = args.indexOf('--debug');
+  if (debugIndex >= 0 && debugIndex + 1 < args.length) {
+    _debugTeam(normalize(args[debugIndex + 1]), fixtures, programmes, channels);
+  }
   final json = {
     'generatedAt': now.toIso8601String(),
     'source': 'xmltvfr.fr',
@@ -115,6 +123,32 @@ List<TvProgramme> _parseProgrammes(String xmlText, {required DateTime from}) {
     }
   }
   return programmes;
+}
+
+void _debugTeam(String team, List<FixtureRef> fixtures,
+    List<TvProgramme> programmes, Map<String, List<String>> channels) {
+  final mine = fixtures.where((f) =>
+      normalize(f.home).contains(team) || normalize(f.away).contains(team));
+  if (mine.isEmpty) stdout.writeln('\n[debug] aucun match pour « $team »');
+  for (final f in mine) {
+    stdout.writeln('\n[debug] ${f.home} - ${f.away} (${f.league}), '
+        'coup d\'envoi ${f.kickoffUtc.toIso8601String()} UTC');
+    stdout.writeln('[debug] chaîne retenue : '
+        '${channels[f.id] ?? 'introuvable → table des droits'}');
+    final around = programmes.where((p) {
+      final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
+      return diff >= -90 && diff <= 30;
+    }).toList()
+      ..sort((a, b) => a.channel.compareTo(b.channel));
+    for (final p in around) {
+      final diff = p.startUtc.difference(f.kickoffUtc).inMinutes;
+      final desc = p.description.length > 80
+          ? '${p.description.substring(0, 80)}…'
+          : p.description;
+      stdout.writeln('    ${p.channel.padRight(28)} ${diff >= 0 ? '+' : ''}'
+          '$diff min | ${p.title} | ${p.subTitle} | $desc');
+    }
+  }
 }
 
 /// « 20261108143000 +0100 » → instant UTC.
