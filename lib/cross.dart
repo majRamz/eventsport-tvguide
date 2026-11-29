@@ -71,7 +71,34 @@ const _vague = {
 };
 
 /// Familles où la chaîne précise passe avant la principale à l'affichage.
-const _family = {..._vague, 'canal', 'ligue1'};
+/// Pas « Ligue 1+ » : voir [_numericFamilies].
+const _family = {..._vague, 'canal'};
+
+/// Familles affichées dans l'ordre : la chaîne principale, puis ses canaux
+/// numérotés par numéro croissant (« Ligue 1+ », « Ligue 1+ 2 »,
+/// « Ligue 1+ 10 »), quel que soit leur nombre de voix. Choix de Ramzi le
+/// 29/11/2026 (cas Lyon – Monaco).
+const _numericFamilies = {'ligue1'};
+
+/// Remet les chaînes de chaque famille de [_numericFamilies] dans l'ordre,
+/// à la place de la première d'entre elles (les autres chaînes ne bougent
+/// pas).
+void _orderNumericFamilies(List<_Candidate> kept) {
+  for (final main in _numericFamilies) {
+    bool inFamily(_Candidate c) =>
+        c.key == main ||
+        (_startsFamily(c.key, main) &&
+            int.tryParse(c.key.substring(main.length)) != null);
+    final at = kept.indexWhere(inFamily);
+    if (at < 0) continue;
+    int number(_Candidate c) =>
+        c.key == main ? 0 : int.parse(c.key.substring(main.length));
+    final members = kept.where(inFamily).toList()
+      ..sort((a, b) => number(a) - number(b));
+    kept.removeWhere(inFamily);
+    kept.insertAll(at, members);
+  }
+}
 
 bool _startsFamily(String specific, String generic) =>
     specific != generic &&
@@ -230,6 +257,8 @@ Map<String, List<String>> crossGuides(
       if (_moreSpecific(b.key, a.key)) return 1;
       return a.order - b.order;
     });
+    // Ligue 1+ : principale puis canaux par numéro (avant la coupe).
+    _orderNumericFamilies(kept);
     // Contrôle final : une clé de chaîne n'apparaît qu'une fois.
     final seen = <String>{};
     final channels = kept

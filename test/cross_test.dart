@@ -68,9 +68,23 @@ void main() {
       );
       expect(cross([guide('xmltvfr.fr', ['Canal+', 'Canal+ Live 2'])]),
           ['Canal+ Live 2', 'Canal+']);
-      // Pareil pour Ligue 1+ (cas Angers – Lens).
+      // Ligue 1+ : la principale d'abord, puis par numéro (choix de Ramzi,
+      // 29/11/2026 ; cas Angers – Lens et Lyon – Monaco).
       expect(cross([guide('xmltvfr.fr', ['Ligue 1+', 'Ligue 1+ 2'])]),
-          ['Ligue 1+ 2', 'Ligue 1+']);
+          ['Ligue 1+', 'Ligue 1+ 2']);
+      expect(
+          cross([
+            guide('xmltvfr.fr', ['Ligue 1+ 10', 'Ligue 1+ 2', 'Ligue 1+']),
+            guide('programme-tv.net', ['Ligue 1+ 10']),
+          ]),
+          ['Ligue 1+', 'Ligue 1+ 2', 'Ligue 1+ 10']);
+      // Autre chaîne citée par plus de guides : elle garde sa place.
+      expect(
+          cross([
+            guide('xmltvfr.fr', ['DAZN 1', 'Ligue 1+ 3', 'Ligue 1+']),
+            guide('programme-tv.net', ['DAZN 1']),
+          ]),
+          ['DAZN 1', 'Ligue 1+', 'Ligue 1+ 3']);
       // Canal+ Foot et Canal+ Live 2 : deux chaînes, ordre du guide.
       expect(cross([guide('xmltvfr.fr', ['Canal+ Foot', 'Canal+ Live 2'])]),
           ['Canal+ Foot', 'Canal+ Live 2']);
