@@ -72,6 +72,17 @@ final _sportChannel = RegExp(
   r"\bl ?equipe\b|^m6$|^w9$|^tf1$|^tmc$|^france [2-4]$|rmc sport|prime video|amazon",
 );
 
+/// Émissions AUTOUR d'un match (pas sa diffusion), même si leur titre cite
+/// les deux équipes : « La grande soirée Ligue des Champions · Spéciale
+/// Aston Villa - Paris-SG » (L'Équipe), « Plateau avant-match », « Retour
+/// sur… ». Testé sur le titre + sous-titre normalisés. Pas « club » :
+/// des équipes s'appellent ainsi (Club Bruges, Club Africain).
+final _aroundMatch = RegExp(
+  r'\b(speciale?|soiree|plateau|avant match|apres match|debrief|magazine|'
+  r'resume|resumes|meilleurs moments|retour sur|en route|best of|'
+  r'zapping|interview|portrait|documentaire)\b',
+);
+
 /// Chaîne retenue pour chercher les matchs (voir [_sportChannel]).
 bool isSportChannel(String name) => _sportChannel.hasMatch(normalize(name));
 
@@ -244,12 +255,17 @@ bool _weakMentions(List<String> textWords, List<String> weak) =>
 Map<String, List<String>> matchFixturesToChannels(
   List<FixtureRef> fixtures,
   List<TvProgramme> programmes, {
-  Duration before = const Duration(minutes: 50),
+  // 90 min : les grandes affiches démarrent avec l'avant-match (Ligue 1+ :
+  // « Toulouse / Paris-SG » 60 min avant le coup d'envoi). Un programme
+  // dont le titre nomme les deux équipes reste ce match, même tôt.
+  Duration before = const Duration(minutes: 90),
   Duration after = const Duration(minutes: 20),
   int maxChannels = 5,
 }) {
   final candidates = programmes
-      .where((p) => isSportChannel(p.channel))
+      .where((p) =>
+          isSportChannel(p.channel) &&
+          !_aroundMatch.hasMatch(normalize('${p.title} ${p.subTitle}')))
       .toList();
   final phrases = {
     for (final f in fixtures)

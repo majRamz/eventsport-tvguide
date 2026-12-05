@@ -171,6 +171,69 @@ void main() {
     expect(result, isEmpty);
   });
 
+  test('avant-match inclus : programme 60 min avant le coup d’envoi trouvé', () {
+    // Cas réel Toulouse – PSG (4/12) : Ligue 1+ et Ligue 1+ 2 à −60 min,
+    // DAZN 1 à −15 min. Les trois chaînes doivent sortir.
+    final result = matchFixturesToChannels(
+      [
+        FixtureRef(
+            id: 'tfc',
+            kickoffUtc: kickoff,
+            home: 'Toulouse',
+            away: 'Paris Saint-Germain')
+      ],
+      [
+        prog('Ligue 1+', "Football : Ligue 1 McDonald's", 'Toulouse / Paris-SG',
+            offsetMin: -60),
+        prog('Ligue 1+ 2', "Football : Ligue 1 McDonald's",
+            'Toulouse / Paris-SG',
+            offsetMin: -60),
+        prog('DAZN 1', 'Toulouse / Paris-SG', 'Football. Ligue 1',
+            offsetMin: -15),
+        // Trop tôt pour être ce match.
+        prog('beIN SPORTS 1', 'Toulouse / Paris-SG', 'Rediffusion',
+            offsetMin: -180),
+      ],
+    );
+    expect(result['tfc'], unorderedEquals(['Ligue 1+', 'Ligue 1+ 2', 'DAZN 1']));
+  });
+
+  test('émission autour du match (L’Équipe « Spéciale ») : pas une diffusion',
+      () {
+    // Cas réel Aston Villa – PSG (8/12).
+    final result = matchFixturesToChannels(
+      [
+        FixtureRef(
+            id: 'avl',
+            kickoffUtc: kickoff,
+            home: 'Aston Villa',
+            away: 'Paris Saint-Germain'),
+        FixtureRef(
+            id: 'bru', kickoffUtc: kickoff, home: 'Naples', away: 'Club Bruges'),
+      ],
+      [
+        prog('La chaine l’Équipe', 'La grande soirée Ligue des Champions',
+            'Spéciale Aston Villa - Paris-SG',
+            offsetMin: -2),
+        prog('Canal+ Sport', 'Plateau avant-match UEFA Champions League',
+            'Aston Villa - Paris-SG',
+            offsetMin: -10),
+        prog('Canal+ Foot', 'Football : Ligue des champions',
+            'Aston Villa / Paris-SG',
+            offsetMin: -5),
+        prog('Canal+ Live 1', 'Aston Villa / Paris-SG',
+            'Ligue des champions - 6e journée',
+            offsetMin: -5),
+        // « Club » dans un nom d'équipe : pas une émission.
+        prog('Canal+ Live 7', 'Naples / Club Bruges',
+            'Ligue des champions - 6e journée',
+            offsetMin: -5),
+      ],
+    );
+    expect(result['avl'], unorderedEquals(['Canal+ Foot', 'Canal+ Live 1']));
+    expect(result['bru'], ['Canal+ Live 7']);
+  });
+
   test('chaînes de sport : Canal+ sport oui, Canal J et régionales non', () {
     for (final c in [
       'Canal+',
