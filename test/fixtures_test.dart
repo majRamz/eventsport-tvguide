@@ -33,6 +33,7 @@ void main() {
     expect(
         leagues,
         containsAll([
+          'fra.coupe_de_france',
           'uefa.europa',
           'uefa.europa.conf',
           'caf.champions',

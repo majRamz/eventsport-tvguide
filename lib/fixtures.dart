@@ -8,7 +8,8 @@ import 'matcher.dart';
 /// Championnats suivis (identifiants ESPN). Doit rester aligné avec
 /// `SourcesConfig.footballLeagues` dans l'app Event Sport.
 const leagues = [
-  'fra.1', 'uefa.champions', 'eng.1', 'esp.1', 'ita.1', 'ger.1',
+  'fra.1', 'fra.coupe_de_france',
+  'uefa.champions', 'eng.1', 'esp.1', 'ita.1', 'ger.1',
   'uefa.europa', 'uefa.europa.conf',
   // Clubs africains
   'caf.champions', 'caf.confed',
